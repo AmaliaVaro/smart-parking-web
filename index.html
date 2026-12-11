@@ -9,6 +9,20 @@
     main { max-width: 740px; margin: 40px auto; padding: 0 20px; }
     h1 { margin-bottom: 8px; }
     #summary { font-size: 1.25rem; font-weight: bold; }
+    .actions { margin: 16px 0; }
+    button {
+      padding: 12px 18px;
+      font-size: 1rem;
+      font-weight: 600;
+      border: 0;
+      border-radius: 10px;
+      background: #1d4ed8;
+      color: #ffffff;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #1e40af; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    #find-status { margin-top: 10px; font-weight: 600; min-height: 1.4em; }
     #spaces { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
     article { padding: 18px; border-radius: 12px; background: #e2e8f0; }
     article h2 { margin-top: 0; font-size: 1.1rem; }
@@ -21,17 +35,32 @@
   <main>
     <h1>Smart Parking</h1>
     <p id="summary" aria-live="polite">Loading parking spaces...</p>
+
+    <div class="actions">
+      <button id="find-spot-btn" type="button">Find a parking spot</button>
+      <p id="find-status" role="status" aria-live="polite"></p>
+    </div>
+
     <div id="spaces"></div>
     <p id="connection" role="status"></p>
   </main>
 
   <script>
-    const url = 'https://ilrsobuwbrtfgyajftfm.supabase.co/rest/v1/parking_spaces?select=space_id,status,updated_at&order=space_id';
+    const baseUrl = 'https://ilrsobuwbrtfgyajftfm.supabase.co/rest/v1/parking_spaces';
+    const readUrl = `${baseUrl}?select=space_id,status,updated_at,find_request_id,assigned_space&order=space_id`;
     const key = 'sb_publishable_p-dGVqS0V6cUSy3kSo7JVw_zwugTG3K';
+
     const summary = document.getElementById('summary');
     const spaces = document.getElementById('spaces');
     const connection = document.getElementById('connection');
+    const findBtn = document.getElementById('find-spot-btn');
+    const findStatus = document.getElementById('find-status');
+
     const staleAfterMs = 15000;
+    const requestTimeoutMs = 10000;
+
+    let activeRequestId = null;
+    let activeRequestStartedAt = 0;
 
     function render(rows, canConnect) {
       const byId = new Map(rows.map(row => [Number(row.space_id), row]));
@@ -84,11 +113,74 @@
         : stale
           ? `Some spaces have missing or outdated data. ${lastUpdate}`
           : lastUpdate;
+
+      if (activeRequestId !== null) {
+        const row1 = byId.get(1);
+        const dbReqId = row1?.find_request_id != null ? Number(row1.find_request_id) : null;
+
+        if (dbReqId === activeRequestId) {
+          if (row1.assigned_space !== null && row1.assigned_space !== undefined) {
+            findStatus.textContent = `Assigned: Space ${row1.assigned_space}. Sounding buzzer...`;
+            activeRequestId = null;
+            findBtn.disabled = false;
+            return;
+          }
+          if (Date.now() - activeRequestStartedAt > 3500) {
+            findStatus.textContent = 'No available space right now.';
+            activeRequestId = null;
+            findBtn.disabled = false;
+            return;
+          }
+        }
+
+        if (Date.now() - activeRequestStartedAt >= requestTimeoutMs) {
+          findStatus.textContent = 'Raspberry Pi did not respond. Please try again.';
+          activeRequestId = null;
+          findBtn.disabled = false;
+        }
+      }
     }
+
+    async function requestSpot() {
+      if (activeRequestId !== null) return;
+
+      const requestId = Date.now();
+      activeRequestId = requestId;
+      activeRequestStartedAt = requestId;
+      findBtn.disabled = true;
+      findStatus.textContent = 'Requesting an available space...';
+
+      try {
+        const response = await fetch(`${baseUrl}?space_id=eq.1`, {
+          method: 'PATCH',
+          headers: {
+            apikey: key,
+            'Content-Type': 'application/json',
+            Prefer: 'return=representation'
+          },
+          body: JSON.stringify({
+            find_request_id: requestId,
+            assigned_space: null
+          }),
+          signal: AbortSignal.timeout(5000)
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+      } catch (error) {
+        console.error(error);
+        findStatus.textContent = 'Could not send request. Check connection and try again.';
+        activeRequestId = null;
+        findBtn.disabled = false;
+      }
+    }
+
+    findBtn.addEventListener('click', requestSpot);
 
     async function refresh() {
       try {
-        const response = await fetch(url, {
+        const response = await fetch(readUrl, {
           headers: { apikey: key },
           cache: 'no-store',
           signal: AbortSignal.timeout(5000)
@@ -99,7 +191,7 @@
         console.error(error);
         render([], false);
       } finally {
-        setTimeout(refresh, 2000);
+        setTimeout(refresh, 1000);
       }
     }
 

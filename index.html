@@ -141,40 +141,39 @@
       }
     }
 
-    async function requestSpot() {
-      if (activeRequestId !== null) return;
+  async function requestSpot() {
+    if (activeRequestId !== null) return;
 
-      const requestId = Date.now();
-      activeRequestId = requestId;
-      activeRequestStartedAt = requestId;
-      findBtn.disabled = true;
-      findStatus.textContent = 'Requesting an available space...';
+    const requestId = Date.now();
+    activeRequestId = requestId;
+    activeRequestStartedAt = requestId;
+    findBtn.disabled = true;
+    findStatus.textContent = 'Requesting an available space...';
 
-      try {
-        const response = await fetch(`${baseUrl}?space_id=eq.1`, {
-          method: 'PATCH',
+    try {
+      const response = await fetch(
+        'https://ilrsobuwbrtfgyajftfm.supabase.co/rest/v1/rpc/request_parking_spot',
+        {
+          method: 'POST',
           headers: {
             apikey: key,
-            'Content-Type': 'application/json',
-            Prefer: 'return=representation'
+            'Content-Type': 'application/json'
           },
-          body: JSON.stringify({
-            find_request_id: requestId,
-            assigned_space: null
-          }),
+          body: JSON.stringify({ req_id: requestId }),
           signal: AbortSignal.timeout(5000)
-        });
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
         }
-      } catch (error) {
-        console.error(error);
-        findStatus.textContent = 'Could not send request. Check connection and try again.';
-        activeRequestId = null;
-        findBtn.disabled = false;
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
       }
+    } catch (error) {
+      console.error(error);
+      findStatus.textContent = 'Could not send request. Check connection and try again.';
+      activeRequestId = null;
+      findBtn.disabled = false;
     }
+  }
 
     findBtn.addEventListener('click', requestSpot);
 

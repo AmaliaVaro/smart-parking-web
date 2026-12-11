@@ -1,0 +1,109 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Parking</title>
+  <style>
+    body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui; }
+    main { max-width: 740px; margin: 40px auto; padding: 0 20px; }
+    h1 { margin-bottom: 8px; }
+    #summary { font-size: 1.25rem; font-weight: bold; }
+    #spaces { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+    article { padding: 18px; border-radius: 12px; background: #e2e8f0; }
+    article h2 { margin-top: 0; font-size: 1.1rem; }
+    .available { background: #dcfce7; color: #14532d; }
+    .occupied { background: #fee2e2; color: #7f1d1d; }
+    #connection { color: #475569; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Smart Parking</h1>
+    <p id="summary" aria-live="polite">Loading parking spaces...</p>
+    <div id="spaces"></div>
+    <p id="connection" role="status"></p>
+  </main>
+
+  <script>
+    const url = 'https://ilrsobuwbrtfgyajftfm.supabase.co/rest/v1/parking_spaces?select=space_id,status,updated_at&order=space_id';
+    const key = 'sb_publishable_p-dGVqS0V6cUSy3kSo7JVw_zwugTG3K';
+    const summary = document.getElementById('summary');
+    const spaces = document.getElementById('spaces');
+    const connection = document.getElementById('connection');
+    const staleAfterMs = 15000;
+
+    function render(rows, canConnect) {
+      const byId = new Map(rows.map(row => [Number(row.space_id), row]));
+      let available = 0;
+      let stale = 0;
+      let newest = 0;
+      spaces.replaceChildren();
+
+      for (const id of [1, 2, 3]) {
+        const row = byId.get(id);
+        const updated = Date.parse(row?.updated_at ?? '');
+        const fresh = canConnect && Number.isFinite(updated)
+          && Date.now() - updated <= staleAfterMs;
+
+        if (Number.isFinite(updated)) newest = Math.max(newest, updated);
+
+        const card = document.createElement('article');
+        const title = document.createElement('h2');
+        title.textContent = `Space ${id}`;
+        const label = document.createElement('strong');
+
+        if (!fresh) {
+          label.textContent = row ? 'Data unavailable' : 'No data';
+          stale++;
+        } else if (row.status === 'AVAILABLE') {
+          label.textContent = 'Available';
+          card.className = 'available';
+          available++;
+        } else if (row.status === 'OCCUPIED') {
+          label.textContent = 'Occupied';
+          card.className = 'occupied';
+        } else {
+          label.textContent = 'No sensor reading';
+        }
+
+        card.append(title, label);
+        spaces.append(card);
+      }
+
+      summary.textContent = stale === 3
+        ? 'Availability unknown'
+        : `${available} of 3 spaces confirmed available`;
+
+      const lastUpdate = newest
+        ? `Last sensor update: ${new Date(newest).toLocaleTimeString('en-US')}.`
+        : 'No sensor updates received yet.';
+
+      connection.textContent = !canConnect
+        ? 'Cannot connect to Supabase. Retrying...'
+        : stale
+          ? `Some spaces have missing or outdated data. ${lastUpdate}`
+          : lastUpdate;
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch(url, {
+          headers: { apikey: key },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000)
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        render(await response.json(), true);
+      } catch (error) {
+        console.error(error);
+        render([], false);
+      } finally {
+        setTimeout(refresh, 2000);
+      }
+    }
+
+    refresh();
+  </script>
+</body>
+</html>
